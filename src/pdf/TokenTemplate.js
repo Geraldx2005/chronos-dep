@@ -1,7 +1,14 @@
-// components/TokenTemplate.jsx
+// src/pdf/TokenTemplate.js
+//
+// Written with React.createElement instead of JSX on purpose: this module
+// only ever runs inside the PDF render Web Worker (via PDFDoc.js), and
+// Vite/OXC's dev-mode Fast Refresh transform injects `window.$RefreshReg$`
+// boilerplate into any JSX file it processes — which throws immediately in a
+// worker (no `window` global there). Plain createElement calls have no JSX
+// for that transform to touch, sidestepping the problem entirely.
+import { createElement as h } from "react";
 import { View, Text, Image, Font } from "@react-pdf/renderer";
 import logo from "../assets/brand-logo.jpg";
-// import staticQr from "../assets/static-qr.png";`
 import TechUseTxt from "../assets/tech-use.png";
 
 // FONT REGISTRATION MOVED HERE
@@ -74,8 +81,6 @@ const wrapTextByWords = (text = "", maxCharsPerLine = 14) => {
   return lines.join("\n");
 };
 
-
-
 const TokenTemplate = ({
   coupon,
   qrCode,
@@ -89,29 +94,28 @@ const TokenTemplate = ({
   const italicLabel = fontSize * 0.91;
   const valueSize = fontSize * 0.91;
 
-  return (
-    <View
-      wrap={false}
-      style={{
+  return h(
+    View,
+    {
+      wrap: false,
+      style: {
         width: couponWidthPt,
         height: couponHeightPt,
         padding: 5,
-        paddingTop: 6 + 2.835,   // +1mm from top
+        paddingTop: 6 + 2.835, // +1mm from top
         paddingRight: 5 + 2.835,
         paddingBottom: 8 - 2.835,
         alignItems: "center",
         justifyContent: "flex-start",
-        // borderWidth: 0.75,
-        // borderTopWidth: 2,
-        // borderBottomWidth: 2,
         borderColor: "#000",
         display: "flex",
-      }}
-    >
-      <Image src={logo} style={{ width: "70%", marginBottom: 4 }} />
-
-      <Text
-        style={{
+      },
+    },
+    h(Image, { src: logo, style: { width: "70%", marginBottom: 4 } }),
+    h(
+      Text,
+      {
+        style: {
           fontFamily: "Montserrat",
           fontWeight: 600,
           fontSize: headingSize,
@@ -119,57 +123,69 @@ const TokenTemplate = ({
           paddingLeft: 1.8,
           textAlign: "left",
           width: "100%",
-        }}
-      >
-        Scratch and scan for cashback
-      </Text>
-
-      <View
-        style={{
+        },
+      },
+      "Scratch and scan for cashback"
+    ),
+    h(
+      View,
+      {
+        style: {
           width: "100%",
           flexDirection: "row",
           alignItems: "center",
           justifyContent: "center",
-        }}
-      >
-        <View
-          style={{
+        },
+      },
+      h(
+        View,
+        {
+          style: {
             width: "92%",
             height: "100%",
             alignItems: "center",
             justifyContent: "center",
-          }}
-        >
-          {qrCode && (
-            <Image src={qrCode} style={{ width: "96%", margin: 0, padding: 0 }} />
-          )}
-        </View>
-
-        <View
-          style={{
+          },
+        },
+        qrCode &&
+          h(Image, {
+            src: qrCode,
+            style: { width: "96%", margin: 0, padding: 0 },
+          })
+      ),
+      h(
+        View,
+        {
+          style: {
             width: "8%",
             height: "100%",
             display: "flex",
             justifyContent: "center",
             alignItems: "flex-end",
-          }}
-        >
-          <Image src={TechUseTxt} style={{ width: "60%", margin: 0, padding: 0 }} />
-        </View>
-      </View>
-
-      <View
-        style={{
+          },
+        },
+        h(Image, {
+          src: TechUseTxt,
+          style: { width: "60%", margin: 0, padding: 0 },
+        })
+      )
+    ),
+    h(
+      View,
+      {
+        style: {
           width: "100%",
           flexDirection: "row",
           alignItems: "flex-start",
           justifyContent: "center",
           marginTop: 4,
           flex: 1,
-        }}
-      >
-        <View
-          style={{
+        },
+      },
+      h(
+        View,
+        {
+          style: {
             width: "50%",
             height: "100%",
             flexDirection: "column",
@@ -179,25 +195,25 @@ const TokenTemplate = ({
             paddingLeft: 2,
             gap: 1,
             marginRight: 1,
-          }}
-        >
-          <Text
-            style={{
+          },
+        },
+        h(
+          Text,
+          {
+            style: {
               fontFamily: "Montserrat",
               fontWeight: 600,
               fontSize: smallText,
-            }}
-          >
-            *For Internal use only
-          </Text>
-
-          {internalQr && (
-            <Image src={internalQr} style={{ width: "100%" }} />
-          )}
-        </View>
-
-        <View
-          style={{
+            },
+          },
+          "*For Internal use only"
+        ),
+        internalQr && h(Image, { src: internalQr, style: { width: "100%" } })
+      ),
+      h(
+        View,
+        {
+          style: {
             width: "50%",
             height: "100%",
             paddingLeft: 4,
@@ -206,81 +222,94 @@ const TokenTemplate = ({
             alignItems: "flex-start",
             justifyContent: "center",
             gap: 3.5,
-          }}
-        >
-          <Text
-            style={{
+          },
+        },
+        h(
+          Text,
+          {
+            style: {
               fontFamily: "Montserrat",
               fontWeight: 700,
               fontSize: valueSize,
-            }}
-          >
-            <Text
-              style={{
+            },
+          },
+          h(
+            Text,
+            {
+              style: {
                 fontFamily: "Montserrat",
                 fontWeight: 600,
                 fontStyle: "italic",
                 fontSize: italicLabel,
-              }}
-            >
-              SKU Code
-            </Text>
-            {"\n"}
-            <Text>
-              {(coupon?.["Product Code"] || "").slice(0, 8)}
-              {"\n"}
-              {(coupon?.["Product Code"] || "").slice(8)}
-            </Text>
-          </Text>
-
-          <Text
-            style={{
+              },
+            },
+            "SKU Code"
+          ),
+          "\n",
+          h(
+            Text,
+            null,
+            (coupon?.["Product Code"] || "").slice(0, 8),
+            "\n",
+            (coupon?.["Product Code"] || "").slice(8)
+          )
+        ),
+        h(
+          Text,
+          {
+            style: {
               fontFamily: "Montserrat",
               fontWeight: 700,
               fontSize: valueSize,
-            }}
-          >
-            <Text
-              style={{
+            },
+          },
+          h(
+            Text,
+            {
+              style: {
                 fontFamily: "Montserrat",
                 fontWeight: 600,
                 fontStyle: "italic",
                 fontSize: italicLabel,
-              }}
-            >
-              SKU Name
-            </Text>
-            {"\n"}
-            {wrapTextByWords(coupon?.["Product Description"], 14)}
-          </Text>
-
-          <Text
-            style={{
+              },
+            },
+            "SKU Name"
+          ),
+          "\n",
+          wrapTextByWords(coupon?.["Product Description"], 14)
+        ),
+        h(
+          Text,
+          {
+            style: {
               fontFamily: "Montserrat",
               fontWeight: 700,
               fontSize: valueSize,
-            }}
-          >
-            <Text
-              style={{
+            },
+          },
+          h(
+            Text,
+            {
+              style: {
                 fontFamily: "Montserrat",
                 fontWeight: 600,
                 fontStyle: "italic",
                 fontSize: italicLabel,
-              }}
-            >
-              Internal Code
-            </Text>
-            {"\n"}
-            <Text>
-              {(coupon?.["Internal Code"] || "").slice(0, 13)}
-              {"\n"}
-              {(coupon?.["Internal Code"] || "").slice(13)}
-            </Text>
-          </Text>
-        </View>
-      </View>
-    </View>
+              },
+            },
+            "Internal Code"
+          ),
+          "\n",
+          h(
+            Text,
+            null,
+            (coupon?.["Internal Code"] || "").slice(0, 13),
+            "\n",
+            (coupon?.["Internal Code"] || "").slice(13)
+          )
+        )
+      )
+    )
   );
 };
 

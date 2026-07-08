@@ -1,15 +1,10 @@
-import { Document, Page, pdf, View, Text } from "@react-pdf/renderer";
-import { generateQR } from "../utils/generateQR";
 import { useState, useEffect, useRef } from "react";
-import { addTrimMarksToPDF } from "../utils/TrimMarksPDFLib";
-import TokenTemplate from "../utils/TokenTemplate";
 import { useLayout } from "../context/LayoutProvider";
-import mergePDFBuffers from "../utils/mergePDFBuffers";
 import ProgressBar from "../utils/ProgressBar";
 import { useRefresh } from "../context/RefreshContext";
 import Toast from "../utils/Toast";
-import { parseJobMetaFromFileName } from "../utils/parseJobMetaFromFileName";
-
+import { split, calculatePerPage } from "../pdf/PDFDoc";
+import { getQrPool, getRenderPool, getMergePool } from "../workers/pdfWorkers";
 
 import { AnimatePresence, motion } from "framer-motion";
 
@@ -57,195 +52,14 @@ function computeAutoMargins(layout) {
   }
 }
 
-const PDFDoc = ({
-  coupons,
-  qrList,
-  layout,
-  pageOffset,
-  totalSheets,
-  totalLabels,
-  code,
-  lot,
-  job,
-}) => {
+// How many QR codes to hand to a single worker in one message — keeps
+// postMessage overhead low without making any one task too chunky.
+const QR_BATCH_SIZE = 64;
 
-  const { values } = layout;
-
-  const {
-    paperWidthPt,
-    paperHeightPt,
-    couponWidthPt,
-    couponHeightPt,
-    leftMargin,
-    rightMargin,
-    topMargin,
-    bottomMargin,
-    fontScale,
-    gapXPt,
-    gapYPt,
-  } = values;
-
-  const usableW = paperWidthPt - leftMargin - rightMargin;
-  const usableH = paperHeightPt - topMargin - bottomMargin;
-
-  const columns = Math.max(
-    1,
-    Math.floor((usableW + gapXPt) / (couponWidthPt + gapXPt))
-  );
-
-  const rows = Math.max(
-    1,
-    Math.floor((usableH + gapYPt) / (couponHeightPt + gapYPt))
-  );
-
-  const perPage = columns * rows;
-
-  const pages = [];
-  for (let i = 0; i < coupons.length; i += perPage) {
-    pages.push(coupons.slice(i, i + perPage));
-  }
-
-  return (
-    <Document>
-      {pages.map((pageCoupons, pIndex) => (
-        <Page
-          key={pIndex}
-          size={{ width: paperWidthPt, height: paperHeightPt }}
-          style={{ position: "relative" }}
-        >
-          <View
-            style={{
-              position: "absolute",
-
-              // container = full top margin band
-              top: 0,
-              height: topMargin,
-
-              // anchored to paper edge
-              right: rightMargin,
-
-              width: paperWidthPt,
-
-              display: "flex",
-              justifyContent: "center",
-              alignItems: "flex-end",
-            }}
-          >
-            <Text
-              style={{
-                fontSize: 18,
-                color: "#000",
-                textAlign: "right",
-                fontWeight: 700,
-                paddingBottom: 4,
-              }}
-            >
-              Lot: {lot} | {code} | Qty: {totalLabels} | SKU No: {job} | Sheet {pageOffset + pIndex + 1}/{totalSheets}
-            </Text>
-          </View>
-          <View
-            style={{
-              position: "absolute",
-
-              // container = full top margin band
-              bottom: 0,
-              height: bottomMargin,
-
-              // anchored to paper edge
-              left: leftMargin,
-
-              width: paperWidthPt,
-
-              display: "flex",
-              justifyContent: "center",
-              alignItems: "flex-start",
-            }}
-          >
-            <Text
-              style={{
-                fontSize: 18,
-                color: "#000",
-                textAlign: "left",
-                fontWeight: 700,
-                paddingTop: 4,
-              }}
-            >
-              Lot: {lot} | {code} | Qty: {totalLabels} | SKU No: {job} | Sheet {pageOffset + pIndex + 1}/{totalSheets}
-            </Text>
-          </View>
-
-          {pageCoupons.map((coupon, i) => {
-            const globalIndex = pIndex * perPage + i;
-            const row = Math.floor(i / columns);
-            const col = i % columns;
-
-            const x = leftMargin + col * (couponWidthPt + gapXPt);
-            const y = topMargin + row * (couponHeightPt + gapYPt);
-
-            const qrObj = qrList[globalIndex] || {};
-
-            return (
-              <View
-                key={i}
-                style={{
-                  position: "absolute",
-                  left: x,
-                  top: y,
-                  width: couponWidthPt,
-                  height: couponHeightPt,
-                }}
-              >
-
-                <TokenTemplate
-                  coupon={coupon}
-                  qrCode={qrObj.mainQr}
-                  internalQr={qrObj.internalQr}
-                  couponWidthPt={couponWidthPt}
-                  couponHeightPt={couponHeightPt}
-                  fontSize={5 * fontScale}
-                />
-              </View>
-            );
-          })}
-        </Page>
-      ))}
-    </Document>
-  );
-};
-
-const split = (arr, size) => {
-  const out = [];
-  for (let i = 0; i < arr.length; i += size) out.push(arr.slice(i, i + size));
-  return out;
-};
-
-const calculatePerPage = (layout) => {
-  const {
-    paperWidthPt,
-    paperHeightPt,
-    couponWidthPt,
-    couponHeightPt,
-    leftMargin,
-    rightMargin,
-    topMargin,
-    bottomMargin,
-    gapXPt,
-    gapYPt,
-  } = layout.values;
-
-  const usableW = paperWidthPt - leftMargin - rightMargin;
-  const usableH = paperHeightPt - topMargin - bottomMargin;
-
-  const cols = Math.floor(
-    (usableW + gapXPt) / (couponWidthPt + gapXPt)
-  );
-
-  const rows = Math.floor(
-    (usableH + gapYPt) / (couponHeightPt + gapYPt)
-  );
-
-  return cols * rows;
-};
+// Debounce PDF (re)generation so rapid layout tweaks (e.g. holding a margin
+// spinner, fast typing) don't kick off a full render+merge pass per change —
+// only the pass following the last change in this window actually runs.
+const GENERATION_DEBOUNCE_MS = 250;
 
 export default function GeneratePDF({ coupons, jobMeta, error }) {
   const { resetSignal } = useRefresh();
@@ -265,7 +79,17 @@ export default function GeneratePDF({ coupons, jobMeta, error }) {
 
   const layout = useLayout();
 
+  // Each async pipeline gets its own staleness token. They must be separate:
+  // the QR effect and the PDF effect both list `coupons` as a dependency, so
+  // uploading a file fires both in the same commit — sharing one counter
+  // would let the PDF effect's incidental re-fire invalidate the QR effect's
+  // in-flight run before its worker even responds.
+  const qrRunIdRef = useRef(0);
+  const genRunIdRef = useRef(0);
+
   useEffect(() => {
+    qrRunIdRef.current++;
+    genRunIdRef.current++;
     setProgress(0);
     setPhase("qr");
     setPdfBlob(null);
@@ -286,42 +110,58 @@ export default function GeneratePDF({ coupons, jobMeta, error }) {
     layout.values.userMarginOverride,
   ]);
 
-  // QR GENERATION (optimized)
+  // QR GENERATION — parallelized across a pool of Web Workers instead of
+  // one sequential await-per-coupon loop on the main thread.
   useEffect(() => {
+    const runId = ++qrRunIdRef.current;
+
     const run = async () => {
       if (!coupons.length) return;
 
       setProgress(0);
       setPhase("qr");
 
-      const batches = split(coupons, 100);
-      const temp = [];
+      const pool = getQrPool();
+      const total = coupons.length;
+      const results = new Array(total);
+      let completed = 0;
 
-      for (let b of batches) {
-        for (let coupon of b) {
-          const qrValue =
-            coupon.qrCode !== undefined
-              ? coupon.qrCode
-              : coupon["Code URL"];
+      const items = coupons.map((coupon, index) => {
+        const qrValue =
+          coupon.qrCode !== undefined ? coupon.qrCode : coupon["Code URL"];
 
-          const mainQr =
-            qrValue !== undefined && qrValue !== null && qrValue !== ""
-              ? await generateQR(qrValue.toString())
-              : null;
-
-
-          const internalQr = coupon["Internal Code"]
-            ? await generateQR(coupon["Internal Code"].toString())
+        const mainValue =
+          qrValue !== undefined && qrValue !== null && qrValue !== ""
+            ? qrValue.toString()
             : null;
 
-          temp.push({ mainQr, internalQr });
+        const internalValue = coupon["Internal Code"]
+          ? coupon["Internal Code"].toString()
+          : null;
 
-          setProgress(Math.round((temp.length / coupons.length) * 50));
-          await new Promise((r) => setTimeout(r, 0));
-        }
-      }
+        return { index, mainValue, internalValue };
+      });
 
-      qrListRef.current = temp; // no rerenders
+      const batches = split(items, QR_BATCH_SIZE);
+
+      await Promise.all(
+        batches.map((batchItems) =>
+          pool.run({ items: batchItems }).then((batchResults) => {
+            if (qrRunIdRef.current !== runId) return;
+
+            for (const { index, mainQr, internalQr } of batchResults) {
+              results[index] = { mainQr, internalQr };
+            }
+
+            completed += batchResults.length;
+            setProgress(Math.round((completed / total) * 50));
+          })
+        )
+      );
+
+      if (qrRunIdRef.current !== runId) return;
+
+      qrListRef.current = results;
       setProgress(50);
       setIsReady(true);
     };
@@ -329,59 +169,72 @@ export default function GeneratePDF({ coupons, jobMeta, error }) {
     run();
   }, [coupons]);
 
-  // PAGE GENERATION + MERGING
+  // PAGE GENERATION + MERGING — each page-chunk is rendered to PDF bytes in
+  // its own worker (parallel), then merged + trim-marked in a dedicated
+  // worker, keeping the main thread free the whole time.
   useEffect(() => {
+    const runId = ++genRunIdRef.current;
+
     const run = async () => {
       if (!isReady || qrListRef.current.length !== coupons.length) return;
 
       setIsGenerating(true);
       setPhase("pdf");
 
-      const perPage = calculatePerPage(layout);
+      const values = layout.values;
+      const perPage = calculatePerPage(values);
       const couponPages = split(coupons, perPage);
-      const totalSheets = Math.ceil(coupons.length / perPage);
       const qrPages = split(qrListRef.current, perPage);
+      const totalSheets = couponPages.length;
 
-      const buffers = [];
+      const renderPool = getRenderPool();
+      const buffers = new Array(couponPages.length);
+      let completed = 0;
 
       let globalPageOffset = 0;
+      const pageOffsets = couponPages.map((chunk) => {
+        const offset = globalPageOffset;
+        globalPageOffset += Math.ceil(chunk.length / perPage);
+        return offset;
+      });
 
-      for (let i = 0; i < couponPages.length; i++) {
+      await Promise.all(
+        couponPages.map((chunkCoupons, i) =>
+          renderPool
+            .run({
+              coupons: chunkCoupons,
+              qrList: qrPages[i],
+              layoutValues: values,
+              pageOffset: pageOffsets[i],
+              totalSheets,
+              totalLabels: coupons.length,
+              code: jobMeta.code,
+              lot: jobMeta.lot,
+              job: jobMeta.job,
+            })
+            .then((buffer) => {
+              if (genRunIdRef.current !== runId) return;
 
-        setProgress(50 + Math.round(((i + 1) / couponPages.length) * 40));
+              buffers[i] = buffer;
+              completed += 1;
+              setProgress(50 + Math.round((completed / couponPages.length) * 40));
+            })
+        )
+      );
 
-        const blob = await pdf(
-          <PDFDoc
-            coupons={couponPages[i]}
-            qrList={qrPages[i]}
-            layout={layout}
-            pageOffset={globalPageOffset}
-            totalSheets={totalSheets}
-            totalLabels={coupons.length}
-            code={jobMeta.code}
-            lot={jobMeta.lot}
-            job={jobMeta.job}
-          />
-
-        ).toBlob();
-
-        const raw = await blob.arrayBuffer();
-        buffers.push(raw);
-        globalPageOffset += Math.ceil(couponPages[i].length / perPage);
-
-      }
+      if (genRunIdRef.current !== runId) return;
 
       setPhase("merge");
       setProgress(95);
 
-      const merged = await mergePDFBuffers(buffers);
+      const mergedBuffer = await getMergePool().run({
+        buffers,
+        layoutValues: values,
+      });
 
-      const trimmedPdf = await addTrimMarksToPDF(
-        merged,
-        layout.values
-      );
+      if (genRunIdRef.current !== runId) return;
 
-      setPdfBlob(new Blob([trimmedPdf], { type: "application/pdf" }));
+      setPdfBlob(new Blob([mergedBuffer], { type: "application/pdf" }));
 
       setProgress(100);
       setIsGenerating(false);
@@ -390,7 +243,8 @@ export default function GeneratePDF({ coupons, jobMeta, error }) {
       setShowToast(true);
     };
 
-    run();
+    const timer = setTimeout(run, GENERATION_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
   }, [isReady, coupons, layout.values]);
 
   if (!coupons.length || error) return null;

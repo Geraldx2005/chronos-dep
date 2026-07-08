@@ -1,5 +1,5 @@
 // src/context/LayoutProvider.jsx
-import { createContext, useContext, useState } from "react";
+import { createContext, useContext, useState, useMemo } from "react";
 
 const LayoutContext = createContext();
 
@@ -39,8 +39,12 @@ export const LayoutProvider = ({ children }) => {
   // Tells SizeConfigPanel that a preset updated sizes
   const [presetUpdate, setPresetUpdate] = useState(false);
 
-  const layout = {
-    values: {
+  // Memoized so consumers only re-render when a value they actually read
+  // changes, instead of on every state update anywhere in this provider
+  // (setState setters are stable across renders, so `set` only needs to
+  // be built once).
+  const values = useMemo(
+    () => ({
       paperUnit,
       couponUnit,
       paperWidthPt,
@@ -57,9 +61,29 @@ export const LayoutProvider = ({ children }) => {
       presetUpdate,
       gapXPt,
       gapYPt,
-    },
+    }),
+    [
+      paperUnit,
+      couponUnit,
+      paperWidthPt,
+      paperHeightPt,
+      couponWidthPt,
+      couponHeightPt,
+      orientation,
+      fontScale,
+      rightMargin,
+      leftMargin,
+      topMargin,
+      bottomMargin,
+      userMarginOverride,
+      presetUpdate,
+      gapXPt,
+      gapYPt,
+    ]
+  );
 
-    set: {
+  const set = useMemo(
+    () => ({
       setPaperUnit,
       setCouponUnit,
       setPaperWidthPt,
@@ -76,8 +100,11 @@ export const LayoutProvider = ({ children }) => {
       setPresetUpdate,
       setGapXPt,
       setGapYPt,
-    },
-  };
+    }),
+    []
+  );
+
+  const layout = useMemo(() => ({ values, set }), [values, set]);
 
   return (
     <LayoutContext.Provider value={layout}>

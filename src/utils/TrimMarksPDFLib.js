@@ -1,5 +1,5 @@
 // ----------------------------------------------
-// TrimMarksPDFLib.jsx
+// TrimMarksPDFLib.js
 // GRID-LOCKED TRIM MARKS (+1mm OFFSET)
 // ----------------------------------------------
 
